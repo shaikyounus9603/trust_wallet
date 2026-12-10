@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}Audit trail — TrustVault{% endblock %}
+{% block content %}
+<p class="eyebrow">DOCUMENT HISTORY</p>
+<div class="page-heading">
+  <div><h1>Audit trail</h1><p class="muted">{{ document.original_name }}</p></div>
+  <a class="button secondary" href="{{ url_for('dashboard') }}">Back to documents</a>
+</div>
+{% if chain_valid %}
+  <div class="notice success">Audit chain integrity verified.</div>
+{% else %}
+  <div class="notice error">Audit chain integrity check failed. Do not rely on this history.</div>
+{% endif %}
+<section class="panel audit-list">
+  {% if entries %}
+    {% for entry in entries %}
+      <article class="audit-entry">
+        <div><strong>{{ entry.action|replace('_', ' ')|title }}</strong><p class="muted">{{ entry.actor_label }}</p></div>
+        <time datetime="{{ entry.occurred_at }}">{{ entry.occurred_at }}</time>
+      </article>
+    {% endfor %}
+  {% else %}
+    <p class="muted">No events recorded for this document.</p>
+  {% endif %}
+</section>
+{% endblock %}

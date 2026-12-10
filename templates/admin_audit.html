@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}Admin audit — TrustVault{% endblock %}
+{% block content %}
+<p class="eyebrow">ADMINISTRATION</p>
+<div class="page-heading">
+  <div><h1>Document audit logs</h1><p class="muted">Audit records are read-only and chain-verified on each document page.</p></div>
+</div>
+<section class="panel audit-list">
+  {% if documents %}
+    {% for document in documents %}
+      <article class="audit-entry">
+        <div>
+          <strong>{{ document.original_name }}</strong>
+          <p class="muted">Owner: {{ document.owner_email }}{% if document.deleted_at %} · Deleted{% endif %}</p>
+        </div>
+        <a class="text-link" href="{{ url_for('document_audit', document_id=document.id) }}">View audit</a>
+      </article>
+    {% endfor %}
+  {% else %}
+    <p class="muted">No documents have been uploaded.</p>
+  {% endif %}
+</section>
+{% endblock %}

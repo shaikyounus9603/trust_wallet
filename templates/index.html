@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}TrustVault — private document sharing{% endblock %}
+{% block content %}
+<section class="hero">
+  <p class="eyebrow">CONFIDENTIAL DOCUMENT SHARING</p>
+  <h1>Share sensitive files.<br><span>Stay in control.</span></h1>
+  <p class="lede">Documents start private. Grant view or download access to specific accounts, and revoke it whenever you need.</p>
+  <div class="actions">
+    <a class="button" href="{{ url_for('signup') }}">Create your account</a>
+    <a class="button secondary" href="{{ url_for('login') }}">Sign in</a>
+  </div>
+</section>
+<section class="feature-grid">
+  <article><h2>Private by default</h2><p>Files are stored outside the public web directory and never served without an authenticated server-side permission check.</p></article>
+  <article><h2>Revocable access</h2><p>Each request checks the live grant, so previously used URLs stop working as soon as access is removed.</p></article>
+  <article><h2>Verifiable history</h2><p>Security events are chained with HMACs and protected from edits and deletion through the application.</p></article>
+</section>
+{% endblock %}

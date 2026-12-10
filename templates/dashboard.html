@@ -1,0 +1,91 @@
+{% extends "base.html" %}
+{% block title %}My documents — TrustVault{% endblock %}
+{% block content %}
+<div class="page-heading">
+  <div><p class="eyebrow">YOUR WORKSPACE</p><h1>My documents</h1></div>
+</div>
+<section class="panel">
+  <h2>Upload a document</h2>
+  <p class="muted">Private until you choose to share it. Maximum file size: 20 MB.</p>
+  <form class="upload-form" method="post" action="{{ url_for('upload') }}" enctype="multipart/form-data">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="file" name="file" required>
+    <button class="button" type="submit">Upload privately</button>
+  </form>
+</section>
+<section class="document-section">
+  <h2>Owned by me <span class="count">{{ owned|length }}</span></h2>
+  {% if owned %}
+    <div class="document-list">
+      {% for document in owned %}
+        <article class="document-card">
+          <div class="document-title">
+            <div><h3>{{ document.original_name }}</h3><p class="muted">Uploaded {{ document.created_at }}</p></div>
+            <span class="badge owner">Owner</span>
+          </div>
+          <div class="actions compact">
+            <a class="button small" href="{{ url_for('view_document', document_id=document.id) }}">View</a>
+            <a class="button small secondary" href="{{ url_for('download_document', document_id=document.id) }}">Download</a>
+            <a class="text-link" href="{{ url_for('document_audit', document_id=document.id) }}">Audit trail</a>
+          </div>
+          <form class="share-form" method="post" action="{{ url_for('share_document', document_id=document.id) }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <label class="sr-only" for="email-{{ document.id }}">Colleague email</label>
+            <input id="email-{{ document.id }}" name="email" type="email" placeholder="colleague@example.com" required>
+            <label class="sr-only" for="permission-{{ document.id }}">Permission</label>
+            <select id="permission-{{ document.id }}" name="permission">
+              <option value="view">View only</option>
+              <option value="download">View and download</option>
+            </select>
+            <button class="button small" type="submit">Share</button>
+          </form>
+          {% set grants = shares_by_document[document.id] %}
+          {% if grants %}
+            <div class="grants">
+              <h4>Access granted to</h4>
+              {% for grant in grants %}
+                <div class="grant-row">
+                  <span>{{ grant.email }} <span class="muted">({{ grant.permission }})</span></span>
+                  <form method="post" action="{{ url_for('revoke_document', document_id=document.id, user_id=grant.user_id) }}">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                    <button class="danger-link" type="submit">Revoke</button>
+                  </form>
+                </div>
+              {% endfor %}
+            </div>
+          {% endif %}
+          <form class="delete-form" method="post" action="{{ url_for('delete_document', document_id=document.id) }}" onsubmit="return confirm('Permanently delete this document?')">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <button class="danger-link" type="submit">Delete document</button>
+          </form>
+        </article>
+      {% endfor %}
+    </div>
+  {% else %}
+    <div class="empty-state">No documents yet. Upload one to get started.</div>
+  {% endif %}
+</section>
+<section class="document-section">
+  <h2>Shared with me <span class="count">{{ shared|length }}</span></h2>
+  {% if shared %}
+    <div class="document-list">
+      {% for document in shared %}
+        <article class="document-card shared-card">
+          <div class="document-title">
+            <div><h3>{{ document.original_name }}</h3><p class="muted">Added {{ document.created_at }}</p></div>
+            <span class="badge">{{ document.permission }} access</span>
+          </div>
+          <div class="actions compact">
+            <a class="button small" href="{{ url_for('view_document', document_id=document.id) }}">View</a>
+            {% if document.permission == 'download' %}
+              <a class="button small secondary" href="{{ url_for('download_document', document_id=document.id) }}">Download</a>
+            {% endif %}
+          </div>
+        </article>
+      {% endfor %}
+    </div>
+  {% else %}
+    <div class="empty-state">Documents shared with you will appear here.</div>
+  {% endif %}
+</section>
+{% endblock %}

@@ -1,0 +1,23 @@
+services:
+  - type: web
+    name: trustvault
+    runtime: python
+    buildCommand: pip install -r requirements.txt
+    startCommand: gunicorn --workers 2 --threads 4 --timeout 120 app:app
+    healthCheckPath: /
+    envVars:
+      - key: TRUSTVAULT_ENV
+        value: production
+      - key: TRUSTVAULT_DATABASE
+        value: /var/data/trustvault.sqlite
+      - key: TRUSTVAULT_UPLOADS
+        value: /var/data/uploads
+      - key: TRUSTVAULT_SECRET_KEY
+        generateValue: true
+      - key: TRUSTVAULT_AUDIT_KEY
+        generateValue: true
+    disk:
+      name: trustvault-data
+      mountPath: /var/data
+      sizeGB: 1
+

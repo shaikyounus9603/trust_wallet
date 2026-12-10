@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}Sign in — TrustVault{% endblock %}
+{% block content %}
+<section class="form-card">
+  <p class="eyebrow">WELCOME BACK</p>
+  <h1>Sign in</h1>
+  <form method="post">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label for="email">Email</label>
+    <input id="email" name="email" type="email" autocomplete="email" required>
+    <label for="password">Password</label>
+    <input id="password" name="password" type="password" autocomplete="current-password" required>
+    <button class="button full" type="submit">Sign in</button>
+  </form>
+  <p class="form-foot">New to TrustVault? <a href="{{ url_for('signup') }}">Create an account</a></p>
+</section>
+{% endblock %}
