@@ -494,3 +494,162 @@ def test_audit_append_fails_closed_after_integrity_failure(clients, app):
         with pytest.raises(RuntimeError, match="integrity check failed"):
             record_audit("another_event", document_id)
         db.rollback()
+
+def test_login_is_blocked_after_five_failed_attempts(app):
+    client = app.test_client()
+    register(client, "ratelimit@example.test")
+
+    for _ in range(5):
+        client.get("/login")
+        response = client.post(
+            "/login",
+            data={
+                "csrf_token": csrf(client),
+                "email": "ratelimit@example.test",
+                "password": "wrong-password",
+            },
+        )
+        assert response.status_code == 200
+
+    # Even the correct password must be rejected during the lockout.
+    client.get("/login")
+    client.post(
+        "/login",
+        data={
+            "csrf_token": csrf(client),
+            "email": "ratelimit@example.test",
+            "password": "a-very-long-test-password",
+        },
+    )
+
+    with client.session_transaction() as browser_session:
+        assert "user_id" not in browser_session
+
+
+
+def test_login_rate_limit_is_isolated_per_email(app):
+    client = app.test_client()
+
+    register(client, "first@example.test")
+    register(client, "second@example.test")
+
+    # First account reaches the lockout threshold.
+    for _ in range(5):
+        client.get("/login")
+        response = client.post(
+            "/login",
+            data={
+                "csrf_token": csrf(client),
+                "email": "first@example.test",
+                "password": "wrong-password",
+            },
+        )
+        assert response.status_code == 200
+
+    # Second account must still be able to log in.
+    client.get("/login")
+    response = client.post(
+        "/login",
+        data={
+            "csrf_token": csrf(client),
+            "email": "second@example.test",
+            "password": "a-very-long-test-password",
+        },
+        follow_redirects=True,
+    )
+    assert response.status_code == 200
+
+    with client.session_transaction() as browser_session:
+        assert "user_id" in browser_session
+
+    # Log out before testing the locked account.
+    client.get("/logout")
+
+    # First account must remain locked even with the correct password.
+    client.get("/login")
+    response = client.post(
+        "/login",
+        data={
+            "csrf_token": csrf(client),
+            "email": "first@example.test",
+            "password": "a-very-long-test-password",
+        },
+    )
+    assert response.status_code == 200
+
+    with client.session_transaction() as browser_session:
+        assert "user_id" not in browser_session
+
+    # Second account must still be able to log in.
+    
+def test_login_rate_limit_is_isolated_per_email(app):
+    client = app.test_client()
+
+    register(client, "first@example.test")
+    register(client, "second@example.test")
+
+    # Lock the first account after five failed attempts.
+    for _ in range(5):
+        client.get("/login")
+        response = client.post(
+            "/login",
+            data={
+                "csrf_token": csrf(client),
+                "email": "first@example.test",
+                "password": "wrong-password",
+            },
+        )
+        assert response.status_code == 200
+
+    # Second account must still be able to log in.
+    client.get("/login")
+    response = client.post(
+        "/login",
+        data={
+            "csrf_token": csrf(client),
+            "email": "second@example.test",
+            "password": "a-very-long-test-password",
+        },
+        follow_redirects=True,
+    )
+    assert response.status_code == 200
+
+    with client.session_transaction() as browser_session:
+        assert "user_id" in browser_session
+
+    # Log out using POST.
+    client.post(
+        "/logout",
+        data={"csrf_token": csrf(client)},
+    )
+
+    # First account must remain locked.
+    client.get("/login")
+    response = client.post(
+        "/login",
+        data={
+            "csrf_token": csrf(client),
+            "email": "first@example.test",
+            "password": "a-very-long-test-password",
+        },
+    )
+    assert response.status_code == 200
+
+    with client.session_transaction() as browser_session:
+        assert "user_id" not in browser_session
+
+    # Second account must still be able to log in.
+    client.get("/login")
+    response = client.post(
+        "/login",
+        data={
+            "csrf_token": csrf(client),
+            "email": "second@example.test",
+            "password": "a-very-long-test-password",
+        },
+        follow_redirects=True,
+    )
+    assert response.status_code == 200
+
+    with client.session_transaction() as browser_session:
+        assert "user_id" in browser_session

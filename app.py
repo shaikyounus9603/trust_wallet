@@ -1,4 +1,4 @@
-import hashlib
+﻿import hashlib
 import hmac
 import json
 import mimetypes
@@ -7,7 +7,7 @@ import secrets
 import sqlite3
 import tempfile
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from functools import wraps
 from pathlib import Path
 
@@ -69,6 +69,12 @@ CREATE TABLE IF NOT EXISTS audit_log (
     occurred_at TEXT NOT NULL,
     previous_hash TEXT NOT NULL,
     entry_hash TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS login_attempts (
+    attempt_key TEXT PRIMARY KEY,
+    failed_count INTEGER NOT NULL DEFAULT 0,
+    window_started_at TEXT NOT NULL,
+    blocked_until TEXT
 );
 CREATE TRIGGER IF NOT EXISTS audit_log_no_update
 BEFORE UPDATE ON audit_log BEGIN
@@ -194,6 +200,102 @@ class SQLiteSessionInterface(SessionInterface):
 
 def _now():
     return datetime.now(timezone.utc).isoformat(timespec="microseconds")
+
+
+LOGIN_RATE_LIMIT = 5
+LOGIN_RATE_WINDOW_SECONDS = 900
+LOGIN_RATE_BLOCK_SECONDS = 900
+
+
+def _login_attempt_key(identifier):
+    return hashlib.sha256(identifier.encode("utf-8")).hexdigest()
+
+
+def _login_is_blocked(identifier):
+    key = _login_attempt_key(identifier)
+    now = datetime.now(timezone.utc)
+
+    row = get_db().execute(
+        "SELECT blocked_until FROM login_attempts WHERE attempt_key = ?",
+        (key,),
+    ).fetchone()
+
+    if not row or not row["blocked_until"]:
+        return False
+
+    blocked_until = datetime.fromisoformat(row["blocked_until"])
+
+    if now >= blocked_until:
+        get_db().execute(
+            "DELETE FROM login_attempts WHERE attempt_key = ?",
+            (key,),
+        )
+        get_db().commit()
+        return False
+
+    return True
+
+
+def _record_login_failure(identifier):
+    db = get_db()
+    key = _login_attempt_key(identifier)
+    now = datetime.now(timezone.utc)
+
+    db.execute("BEGIN IMMEDIATE")
+
+    try:
+        row = db.execute(
+            "SELECT * FROM login_attempts WHERE attempt_key = ?",
+            (key,),
+        ).fetchone()
+
+        if row:
+            started = datetime.fromisoformat(row["window_started_at"])
+
+            if (now - started).total_seconds() >= LOGIN_RATE_WINDOW_SECONDS:
+                count = 1
+                started = now
+            else:
+                count = row["failed_count"] + 1
+        else:
+            count = 1
+            started = now
+
+        blocked_until = None
+
+        if count >= LOGIN_RATE_LIMIT:
+            blocked_until = (
+            now + timedelta(seconds=LOGIN_RATE_BLOCK_SECONDS)
+            ).isoformat()
+
+        db.execute(
+            """
+            INSERT INTO login_attempts
+                (attempt_key, failed_count, window_started_at, blocked_until)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(attempt_key) DO UPDATE SET
+                failed_count = excluded.failed_count,
+                window_started_at = excluded.window_started_at,
+                blocked_until = excluded.blocked_until
+            """,
+            (key, count, started.isoformat(), blocked_until),
+        )
+
+        db.commit()
+
+    except Exception:
+        db.rollback()
+        raise
+
+
+def _clear_login_failures(identifier):
+    key = _login_attempt_key(identifier)
+
+    get_db().execute(
+        "DELETE FROM login_attempts WHERE attempt_key = ?",
+        (key,),
+    )
+    get_db().commit()
 
 
 def get_db():
@@ -420,31 +522,53 @@ def create_app(test_config=None):
                     flash("An account with that email already exists.", "error")
         return render_template("signup.html")
 
+   
     @app.route("/login", methods=["GET", "POST"])
     def login():
         if request.method == "POST":
             email = request.form.get("email", "").strip()
             password = request.form.get("password", "")
+    
+            # Block login attempts when this email is locked.
+            if _login_is_blocked(email.lower()):
+                flash("Email or password is incorrect.", "error")
+                return render_template("login.html")
+    
             user = get_db().execute(
-                "SELECT * FROM users WHERE email = ? COLLATE NOCASE", (email,)
+                "SELECT * FROM users WHERE email = ? COLLATE NOCASE",
+                (email,),
             ).fetchone()
+    
             if user and check_password_hash(user["password_hash"], password):
+                _clear_login_failures(email.lower())
+    
                 session.clear()
                 session.regenerate()
                 session["user_id"] = user["id"]
                 session["csrf_token"] = secrets.token_urlsafe(32)
                 g.user = user
-                record_audit("login", actor_id=user["id"], actor_label=user["email"])
+    
+                record_audit(
+                    "login",
+                    actor_id=user["id"],
+                    actor_label=user["email"],
+                )
                 get_db().commit()
                 return redirect(url_for("dashboard"))
+    
+            _record_login_failure(email.lower())
+    
             record_audit(
                 "login_failed",
                 actor_label=email[:254] if email else "unknown",
                 actor_id=None,
             )
             get_db().commit()
+    
             flash("Email or password is incorrect.", "error")
+    
         return render_template("login.html")
+
 
     @app.post("/logout")
     @login_required
