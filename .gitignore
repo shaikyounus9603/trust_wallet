@@ -6,3 +6,21 @@ instance/
 uploads/
 .pytest_cache/
 database/
+
+# Environment variables
+.env.*
+!.env.example
+
+# Test and coverage
+.coverage
+htmlcov/
+.tox/
+
+# IDE and operating system
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
