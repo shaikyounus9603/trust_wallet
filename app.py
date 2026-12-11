@@ -1,6 +1,4 @@
-﻿from pathlib import Path
-
-source = r'''import hashlib
+import hashlib
 import hmac
 import json
 import mimetypes
@@ -15,9 +13,6 @@ from functools import wraps
 from pathlib import Path
 
 import click
-import psycopg
-from psycopg.pq import TransactionStatus
-from psycopg.rows import dict_row
 from flask import (
     Flask,
     abort,
@@ -194,6 +189,8 @@ class DatabaseConnection:
     @property
     def in_transaction(self):
         if self.is_postgres:
+            from psycopg.pq import TransactionStatus
+
             return (
                 self.connection.info.transaction_status
                 != TransactionStatus.IDLE
@@ -217,6 +214,9 @@ def connect_database(app):
         if "sslmode=" not in database_url:
             separator = "&" if "?" in database_url else "?"
             database_url += separator + "sslmode=require"
+
+        import psycopg
+        from psycopg.rows import dict_row
 
         connection = psycopg.connect(
             database_url,
@@ -749,7 +749,19 @@ def create_app(test_config=None):
                         "success",
                     )
                     return redirect(url_for("login"))
-                except (sqlite3.IntegrityError, psycopg.IntegrityError):
+                except Exception as exc:
+                    is_integrity_error = (
+                        isinstance(exc, sqlite3.IntegrityError)
+                        or (
+                            exc.__class__.__module__.startswith("psycopg")
+                            and any(
+                                cls.__name__ == "IntegrityError"
+                                for cls in type(exc).__mro__
+                            )
+                        )
+                    )
+                    if not is_integrity_error:
+                        raise
                     get_db().rollback()
                     flash(
                         "An account with that email already exists.",
@@ -1172,8 +1184,3 @@ app = create_app()
 
 if __name__ == "__main__":
     app.run()
-'''
-
-path = Path("/mnt/data/app_postgresql.py")
-path.write_text(source, encoding="utf-8")
-print(f"Created {path} ({len(source.splitlines())} lines, {path.stat().st_size} bytes)")
