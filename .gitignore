@@ -28,3 +28,6 @@ Thumbs.db
 #Backup files 
 *.backup
 *.bak
+# Local backup files
+*.failed-deploy-backup
+*.sqlite-backup
