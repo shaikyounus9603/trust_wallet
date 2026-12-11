@@ -18,6 +18,23 @@ This log records the prompts and corrections used while building the implementat
 
 **Validation performed:** `python -m pytest -q` completed with 10 passing tests; `python -m py_compile app.py tests\test_security.py` passed. These are local tests, not a live-host verification.
 
-## Remaining human actions
+## Deployment and current verification status
 
-The project has not been pushed to GitHub, deployed, or entered into the challenge portal from this environment. I do not have the owner's GitHub, hosting, or submission credentials. The account owner must verify the application, create and keep the repository private until the allowed date, deploy it, run the live two-account security checks, and submit the real URLs and form responses.
+**GitHub:** The project has been pushed to the `main` branch of the TrustVault repository.
+
+**Deployment:** The application was successfully deployed to Render.
+
+**Live URL:** https://trust-wallet-58np.onrender.com
+
+**Deployment evidence:** Render reported a successful build, Gunicorn started with two workers, and the root health check returned HTTP 200.
+
+**Live verification still required:** Deployment success does not prove every security guarantee works on the hosted environment. Two-account tests must verify unauthorized access, immediate revocation, view/download restrictions, and owner-only controls.
+
+**Remaining human actions:**
+- Verify that the GitHub repository remains private until the challenge deadline.
+- Verify persistent database and uploaded-file storage on Render.
+- Run the security tests against the deployed application.
+- Complete and verify all required documentation.
+- Complete the challenge submission form with the actual repository and live website URLs.
+
+The deployment status is confirmed by Render logs. Features not yet tested on the live deployment must not be described as independently verified.
