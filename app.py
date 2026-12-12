@@ -1,3 +1,4 @@
+
 import hashlib
 import hmac
 import json
@@ -33,7 +34,6 @@ from werkzeug.utils import secure_filename
 from werkzeug.wrappers import Response
 
 
-# SQLite schema is retained for the existing local test suite.
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS server_sessions (
     session_id TEXT PRIMARY KEY,
@@ -170,8 +170,6 @@ class DatabaseConnection:
 
     def execute(self, sql, params=(), **kwargs):
         if self.is_postgres:
-            # Translate the application's SQLite-style placeholders and
-            # case-insensitive email comparisons to PostgreSQL syntax.
             sql = re.sub(
                 r"\bemail\s*=\s*\?\s*COLLATE\s+NOCASE",
                 "LOWER(email) = LOWER(?)",
@@ -210,7 +208,6 @@ def connect_database(app):
                 "postgres://", "postgresql://", 1
             )
 
-        # Supabase hosted PostgreSQL connections require TLS.
         if "sslmode=" not in database_url:
             separator = "&" if "?" in database_url else "?"
             database_url += separator + "sslmode=require"
@@ -405,7 +402,6 @@ def _record_login_failure(identifier):
     key = _login_attempt_key(identifier)
     now = datetime.now(timezone.utc)
 
-    # Serialize rate-limit updates to avoid lost increments under concurrency.
     if db.is_postgres:
         db.execute("SELECT pg_advisory_xact_lock(728194)")
     else:
@@ -479,8 +475,6 @@ def init_db():
 
     if db.is_postgres:
         db.executescript(POSTGRES_SCHEMA)
-        # Enforce case-insensitive uniqueness even for older PostgreSQL
-        # installations whose users table was created before this index.
         db.execute(
             """
             CREATE UNIQUE INDEX IF NOT EXISTS users_email_lower_unique
@@ -519,8 +513,6 @@ def _audit_digest(
 def record_audit(action, document_id=None, actor_id=None, actor_label=None):
     db = get_db()
 
-    # A transaction-scoped advisory lock serializes audit-chain appends in
-    # PostgreSQL. SQLite uses its write transaction lock.
     if db.is_postgres:
         db.execute("SELECT pg_advisory_xact_lock(728195)")
     elif not db.in_transaction:
@@ -713,16 +705,13 @@ def create_app(test_config=None):
 
         return response
 
-    
-    @app.get("/google4dc66d31eba91f7f.html")
+    # Google Search Console verification for the current Gmail account.
+    @app.get("/google8b2b76e51c80cb52.html")
     def google_site_verification():
-        verification_file = (
-            Path(current_app.root_path)
-            / "google4dc66d31eba91f7f.html"
-        )
-        return send_file(
-            verification_file,
-            mimetype="text/html",
+        return (
+            "google-site-verification: google8b2b76e51c80cb52.html\n",
+            200,
+            {"Content-Type": "text/plain; charset=utf-8"},
         )
 
     @app.route("/")
@@ -935,7 +924,6 @@ def create_app(test_config=None):
         if document is None:
             abort(404)
 
-        # Admin status grants audit visibility, never document-content access.
         if document["owner_id"] == g.user["id"]:
             return document
 
