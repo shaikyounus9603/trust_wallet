@@ -713,6 +713,18 @@ def create_app(test_config=None):
 
         return response
 
+    
+    @app.get("/google4dc66d31eba91f7f.html")
+    def google_site_verification():
+        verification_file = (
+            Path(current_app.root_path)
+            / "google4dc66d31eba91f7f.html"
+        )
+        return send_file(
+            verification_file,
+            mimetype="text/html",
+        )
+
     @app.route("/")
     def index():
         if g.user:
