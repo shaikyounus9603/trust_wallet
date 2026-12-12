@@ -3,3 +3,5 @@ gunicorn>=23,<24
 psycopg[binary]>=3.2,<4
 Pillow>=11,<13
 olefile>=0.47,<1
+
+boto3>=1.44,<2
