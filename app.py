@@ -12,6 +12,11 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from functools import wraps
 from pathlib import Path
+import io
+import zipfile
+
+import olefile
+from PIL import Image
 
 import click
 from flask import (
@@ -605,6 +610,105 @@ def _require_csrf():
         abort(400, description="Invalid or missing CSRF token.")
 
 
+ALLOWED_UPLOAD_EXTENSIONS = {
+    ".pdf",
+    ".jpg",
+    ".jpeg",
+    ".png",
+    ".doc",
+    ".docx",
+    ".pptx",
+    ".xlsx",
+    ".txt",
+}
+
+OFFICE_ZIP_CONTENTS = {
+    ".docx": {
+        "[Content_Types].xml",
+        "word/document.xml",
+    },
+    ".pptx": {
+        "[Content_Types].xml",
+        "ppt/presentation.xml",
+    },
+    ".xlsx": {
+        "[Content_Types].xml",
+        "xl/workbook.xml",
+    },
+}
+
+
+def validate_uploaded_file(file_path, filename):
+    extension = Path(filename).suffix.lower()
+
+    if extension not in ALLOWED_UPLOAD_EXTENSIONS:
+        return False
+
+    path = Path(file_path)
+
+    try:
+        with path.open("rb") as file:
+            header = file.read(16)
+
+        if extension == ".pdf":
+            return header.startswith(b"%PDF-")
+
+        if extension in {".jpg", ".jpeg", ".png"}:
+            with Image.open(path) as image:
+                expected = (
+                    "JPEG" if extension in {".jpg", ".jpeg"} else "PNG"
+                )
+                if image.format != expected:
+                    return False
+                image.verify()
+            return True
+
+        if extension == ".doc":
+            if not olefile.isOleFile(str(path)):
+                return False
+
+            with olefile.OleFileIO(str(path)) as office:
+                streams = office.listdir()
+                return (
+                    ["WordDocument"] in streams
+                    and (
+                        ["0Table"] in streams
+                        or ["1Table"] in streams
+                    )
+                )
+
+        if extension in OFFICE_ZIP_CONTENTS:
+            if not zipfile.is_zipfile(path):
+                return False
+
+            with zipfile.ZipFile(path) as archive:
+                names = set(archive.namelist())
+
+                if not OFFICE_ZIP_CONTENTS[extension].issubset(names):
+                    return False
+
+                return archive.testzip() is None
+
+        if extension == ".txt":
+            with path.open("rb") as file:
+                for chunk in iter(lambda: file.read(8192), b""):
+                    if b"\x00" in chunk:
+                        return False
+                    chunk.decode("utf-8-sig")
+
+            return True
+
+    except (
+        OSError,
+        ValueError,
+        TypeError,
+        zipfile.BadZipFile,
+        UnicodeDecodeError,
+        olefile.OleFileError,
+    ):
+        return False
+
+    return False
 def create_app(test_config=None):
     app = Flask(__name__, instance_relative_config=True)
 
@@ -884,6 +988,15 @@ def create_app(test_config=None):
                 temporary_path = Path(temporary.name)
                 uploaded.save(temporary)
 
+            if not validate_uploaded_file(
+                temporary_path,
+                original_name,
+            ):
+                flash(
+                    "Invalid file content or unsupported file type.",
+                    "error",
+                )
+                return redirect(url_for("dashboard"))
             os.replace(temporary_path, upload_path)
 
             db = get_db()
