@@ -1,4 +1,5 @@
 import hashlib
+import io
 import hmac
 import json
 import mimetypes
@@ -613,6 +614,68 @@ def _require_csrf():
         abort(400, description="Invalid or missing CSRF token.")
 
 
+def get_s3_client():
+    """Return a lazily-created S3 client when S3 storage is configured."""
+    bucket = current_app.config.get("S3_BUCKET")
+    if not bucket:
+        return None
+
+    client = current_app.extensions.get("trustvault_s3_client")
+    if client is None:
+        try:
+            import boto3
+        except ImportError as exc:
+            raise RuntimeError(
+                "AWS S3 is configured but boto3 is not installed. "
+                "Add boto3 to requirements.txt and redeploy."
+            ) from exc
+
+        client = boto3.client(
+            "s3",
+            region_name=current_app.config.get("S3_REGION") or "eu-north-1",
+        )
+        current_app.extensions["trustvault_s3_client"] = client
+    return client
+
+
+def _local_upload_path(storage_name):
+    return Path(current_app.config["UPLOAD_FOLDER"]) / storage_name
+
+
+def _read_document_storage(storage_name):
+    """Read S3 first; fall back to local disk for documents uploaded before S3."""
+    s3 = get_s3_client()
+    if s3 is not None:
+        from botocore.exceptions import ClientError
+
+        try:
+            result = s3.get_object(
+                Bucket=current_app.config["S3_BUCKET"], Key=storage_name
+            )
+            return result["Body"].read()
+        except ClientError as exc:
+            error_code = str(exc.response.get("Error", {}).get("Code", ""))
+            status = exc.response.get("ResponseMetadata", {}).get("HTTPStatusCode")
+            if error_code not in {"NoSuchKey", "404", "NotFound"} and status != 404:
+                current_app.logger.exception("S3 document retrieval failed")
+                abort(503, description="Document storage is temporarily unavailable.")
+
+    path = _local_upload_path(storage_name)
+    if path.is_file():
+        return path.read_bytes()
+    abort(404)
+
+
+def _delete_document_storage(storage_name):
+    """Delete an S3 object and any legacy local copy."""
+    s3 = get_s3_client()
+    if s3 is not None:
+        s3.delete_object(
+            Bucket=current_app.config["S3_BUCKET"], Key=storage_name
+        )
+    _local_upload_path(storage_name).unlink(missing_ok=True)
+
+
 def create_app(test_config=None):
     app = Flask(__name__, instance_relative_config=True)
 
@@ -639,6 +702,8 @@ def create_app(test_config=None):
             "TRUSTVAULT_UPLOADS",
             str(Path(app.instance_path) / "uploads"),
         ),
+        S3_BUCKET=os.environ.get("AWS_S3_BUCKET", "").strip(),
+        S3_REGION=os.environ.get("AWS_REGION", "eu-north-1").strip(),
         MAX_CONTENT_LENGTH=21 * 1024 * 1024,
         SESSION_COOKIE_HTTPONLY=True,
         SESSION_COOKIE_SAMESITE="Lax",
@@ -872,18 +937,31 @@ def create_app(test_config=None):
 
         document_id = str(uuid.uuid4())
         storage_name = str(uuid.uuid4())
-        upload_path = Path(current_app.config["UPLOAD_FOLDER"]) / storage_name
+        upload_path = _local_upload_path(storage_name)
         temporary_path = None
+        s3 = get_s3_client()
+        uploaded.stream.seek(0)
 
         try:
-            with tempfile.NamedTemporaryFile(
-                dir=current_app.config["UPLOAD_FOLDER"],
-                delete=False,
-            ) as temporary:
-                temporary_path = Path(temporary.name)
-                uploaded.save(temporary)
+            if s3 is not None:
+                s3.upload_fileobj(
+                    uploaded.stream,
+                    current_app.config["S3_BUCKET"],
+                    storage_name,
+                    ExtraArgs={
+                        "ContentType": uploaded.mimetype or "application/octet-stream",
+                        "ServerSideEncryption": "AES256",
+                    },
+                )
+            else:
+                with tempfile.NamedTemporaryFile(
+                    dir=current_app.config["UPLOAD_FOLDER"],
+                    delete=False,
+                ) as temporary:
+                    temporary_path = Path(temporary.name)
+                    uploaded.save(temporary)
 
-            os.replace(temporary_path, upload_path)
+                os.replace(temporary_path, upload_path)
 
             db = get_db()
             db.execute(
@@ -907,6 +985,13 @@ def create_app(test_config=None):
             upload_path.unlink(missing_ok=True)
             if temporary_path:
                 temporary_path.unlink(missing_ok=True)
+            if s3 is not None:
+                try:
+                    s3.delete_object(
+                        Bucket=current_app.config["S3_BUCKET"], Key=storage_name
+                    )
+                except Exception:
+                    current_app.logger.exception("Could not clean up failed S3 upload")
             raise
 
         flash("Document uploaded privately.", "success")
@@ -941,19 +1026,13 @@ def create_app(test_config=None):
     @login_required
     def view_document(document_id):
         document = document_access(document_id)
-        path = (
-            Path(current_app.config["UPLOAD_FOLDER"])
-            / document["storage_name"]
-        )
-
-        if not path.is_file():
-            abort(404)
+        content = _read_document_storage(document["storage_name"])
 
         record_audit("view", document_id)
         get_db().commit()
 
         response = send_file(
-            path,
+            io.BytesIO(content),
             mimetype=(
                 mimetypes.guess_type(document["original_name"])[0]
                 or "application/octet-stream"
@@ -972,19 +1051,13 @@ def create_app(test_config=None):
     @login_required
     def download_document(document_id):
         document = document_access(document_id, download=True)
-        path = (
-            Path(current_app.config["UPLOAD_FOLDER"])
-            / document["storage_name"]
-        )
-
-        if not path.is_file():
-            abort(404)
+        content = _read_document_storage(document["storage_name"])
 
         record_audit("download", document_id)
         get_db().commit()
 
         response = send_file(
-            path,
+            io.BytesIO(content),
             mimetype="application/octet-stream",
             as_attachment=True,
             download_name=document["original_name"],
@@ -1094,10 +1167,7 @@ def create_app(test_config=None):
         )
         db.commit()
 
-        (
-            Path(current_app.config["UPLOAD_FOLDER"])
-            / document["storage_name"]
-        ).unlink(missing_ok=True)
+        _delete_document_storage(document["storage_name"])
 
         flash("Document deleted.", "success")
         return redirect(url_for("dashboard"))
