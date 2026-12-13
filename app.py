@@ -1,4 +1,3 @@
-
 import hashlib
 import hmac
 import json
@@ -12,11 +11,6 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from functools import wraps
 from pathlib import Path
-import io
-import zipfile
-
-import olefile
-from PIL import Image
 
 import click
 from flask import (
@@ -39,6 +33,7 @@ from werkzeug.utils import secure_filename
 from werkzeug.wrappers import Response
 
 
+# SQLite schema is retained for the existing local test suite.
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS server_sessions (
     session_id TEXT PRIMARY KEY,
@@ -175,6 +170,8 @@ class DatabaseConnection:
 
     def execute(self, sql, params=(), **kwargs):
         if self.is_postgres:
+            # Translate the application's SQLite-style placeholders and
+            # case-insensitive email comparisons to PostgreSQL syntax.
             sql = re.sub(
                 r"\bemail\s*=\s*\?\s*COLLATE\s+NOCASE",
                 "LOWER(email) = LOWER(?)",
@@ -213,6 +210,7 @@ def connect_database(app):
                 "postgres://", "postgresql://", 1
             )
 
+        # Supabase hosted PostgreSQL connections require TLS.
         if "sslmode=" not in database_url:
             separator = "&" if "?" in database_url else "?"
             database_url += separator + "sslmode=require"
@@ -407,6 +405,7 @@ def _record_login_failure(identifier):
     key = _login_attempt_key(identifier)
     now = datetime.now(timezone.utc)
 
+    # Serialize rate-limit updates to avoid lost increments under concurrency.
     if db.is_postgres:
         db.execute("SELECT pg_advisory_xact_lock(728194)")
     else:
@@ -480,6 +479,8 @@ def init_db():
 
     if db.is_postgres:
         db.executescript(POSTGRES_SCHEMA)
+        # Enforce case-insensitive uniqueness even for older PostgreSQL
+        # installations whose users table was created before this index.
         db.execute(
             """
             CREATE UNIQUE INDEX IF NOT EXISTS users_email_lower_unique
@@ -518,6 +519,8 @@ def _audit_digest(
 def record_audit(action, document_id=None, actor_id=None, actor_label=None):
     db = get_db()
 
+    # A transaction-scoped advisory lock serializes audit-chain appends in
+    # PostgreSQL. SQLite uses its write transaction lock.
     if db.is_postgres:
         db.execute("SELECT pg_advisory_xact_lock(728195)")
     elif not db.in_transaction:
@@ -610,105 +613,6 @@ def _require_csrf():
         abort(400, description="Invalid or missing CSRF token.")
 
 
-ALLOWED_UPLOAD_EXTENSIONS = {
-    ".pdf",
-    ".jpg",
-    ".jpeg",
-    ".png",
-    ".doc",
-    ".docx",
-    ".pptx",
-    ".xlsx",
-    ".txt",
-}
-
-OFFICE_ZIP_CONTENTS = {
-    ".docx": {
-        "[Content_Types].xml",
-        "word/document.xml",
-    },
-    ".pptx": {
-        "[Content_Types].xml",
-        "ppt/presentation.xml",
-    },
-    ".xlsx": {
-        "[Content_Types].xml",
-        "xl/workbook.xml",
-    },
-}
-
-
-def validate_uploaded_file(file_path, filename):
-    extension = Path(filename).suffix.lower()
-
-    if extension not in ALLOWED_UPLOAD_EXTENSIONS:
-        return False
-
-    path = Path(file_path)
-
-    try:
-        with path.open("rb") as file:
-            header = file.read(16)
-
-        if extension == ".pdf":
-            return header.startswith(b"%PDF-")
-
-        if extension in {".jpg", ".jpeg", ".png"}:
-            with Image.open(path) as image:
-                expected = (
-                    "JPEG" if extension in {".jpg", ".jpeg"} else "PNG"
-                )
-                if image.format != expected:
-                    return False
-                image.verify()
-            return True
-
-        if extension == ".doc":
-            if not olefile.isOleFile(str(path)):
-                return False
-
-            with olefile.OleFileIO(str(path)) as office:
-                streams = office.listdir()
-                return (
-                    ["WordDocument"] in streams
-                    and (
-                        ["0Table"] in streams
-                        or ["1Table"] in streams
-                    )
-                )
-
-        if extension in OFFICE_ZIP_CONTENTS:
-            if not zipfile.is_zipfile(path):
-                return False
-
-            with zipfile.ZipFile(path) as archive:
-                names = set(archive.namelist())
-
-                if not OFFICE_ZIP_CONTENTS[extension].issubset(names):
-                    return False
-
-                return archive.testzip() is None
-
-        if extension == ".txt":
-            with path.open("rb") as file:
-                for chunk in iter(lambda: file.read(8192), b""):
-                    if b"\x00" in chunk:
-                        return False
-                    chunk.decode("utf-8-sig")
-
-            return True
-
-    except (
-        OSError,
-        ValueError,
-        TypeError,
-        zipfile.BadZipFile,
-        UnicodeDecodeError,
-        olefile.OleFileError,
-    ):
-        return False
-
-    return False
 def create_app(test_config=None):
     app = Flask(__name__, instance_relative_config=True)
 
@@ -808,15 +712,6 @@ def create_app(test_config=None):
             response.headers["Cache-Control"] = "no-store"
 
         return response
-
-    # Google Search Console verification for the current Gmail account.
-    @app.get("/google8b2b76e51c80cb52.html")
-    def google_site_verification():
-        return (
-            "google-site-verification: google8b2b76e51c80cb52.html\n",
-            200,
-            {"Content-Type": "text/plain; charset=utf-8"},
-        )
 
     @app.route("/")
     def index():
@@ -988,15 +883,6 @@ def create_app(test_config=None):
                 temporary_path = Path(temporary.name)
                 uploaded.save(temporary)
 
-            if not validate_uploaded_file(
-                temporary_path,
-                original_name,
-            ):
-                flash(
-                    "Invalid file content or unsupported file type.",
-                    "error",
-                )
-                return redirect(url_for("dashboard"))
             os.replace(temporary_path, upload_path)
 
             db = get_db()
@@ -1037,6 +923,7 @@ def create_app(test_config=None):
         if document is None:
             abort(404)
 
+        # Admin status grants audit visibility, never document-content access.
         if document["owner_id"] == g.user["id"]:
             return document
 
